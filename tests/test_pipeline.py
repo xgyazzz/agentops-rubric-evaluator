@@ -66,3 +66,20 @@ def test_rubric_requires_criteria() -> None:
         assert "at least one criterion" in str(exc)
     else:
         raise AssertionError("Expected ValueError for empty criteria.")
+
+
+def test_pipeline_batch_evaluation_aggregates_scores_and_pii() -> None:
+    rubric = load_rubric(ROOT / "examples" / "rubric_essay.json")
+    sample = (ROOT / "examples" / "sample_submission.txt").read_text(encoding="utf-8")
+    summary = EvaluationPipeline().run_batch(
+        {
+            "sub_a": sample,
+            "sub_b": "I believe research shows clear evidence. In conclusion, we should act.",
+        },
+        rubric,
+    )
+
+    assert summary.submission_count == 2
+    assert summary.total_redacted_pii == 3
+    assert summary.average_score > 0
+    assert set(summary.reports.keys()) == {"sub_a", "sub_b"}

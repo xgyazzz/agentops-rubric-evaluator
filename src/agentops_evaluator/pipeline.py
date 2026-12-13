@@ -4,11 +4,23 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from agentops_evaluator.domain import EvaluationReport, Rubric
 from agentops_evaluator.pii import redact_pii
 from agentops_evaluator.providers import EvaluationProvider, RuleBasedMockProvider
+
+
+@dataclass(frozen=True)
+class BatchSummary:
+    """Aggregated summary across multiple evaluated submissions."""
+
+    rubric_id: str
+    submission_count: int
+    average_score: float
+    total_redacted_pii: int
+    reports: dict[str, EvaluationReport]
 
 
 class EvaluationPipeline:
@@ -33,6 +45,21 @@ class EvaluationPipeline:
             redacted_pii_count=redaction.redacted_count,
             latency_ms=elapsed_ms,
             results=criterion_results,
+        )
+
+    def run_batch(self, submissions: dict[str, str], rubric: Rubric) -> BatchSummary:
+        """Evaluate multiple named submissions and compute aggregate metrics."""
+        if not submissions:
+            raise ValueError("submissions must not be empty.")
+        reports = {name: self.run(text, rubric) for name, text in submissions.items()}
+        avg = round(sum(r.total_score for r in reports.values()) / len(reports), 2)
+        total_pii = sum(r.redacted_pii_count for r in reports.values())
+        return BatchSummary(
+            rubric_id=rubric.rubric_id,
+            submission_count=len(reports),
+            average_score=avg,
+            total_redacted_pii=total_pii,
+            reports=reports,
         )
 
 

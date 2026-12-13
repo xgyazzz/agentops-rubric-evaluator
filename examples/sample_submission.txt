@@ -1,0 +1,9 @@
+StudentID: S-2026001
+Contact: sample.student@example.com / 090-1234-5678
+
+I believe universities should integrate AI literacy into every undergraduate curriculum.
+First, modern workflows increasingly rely on automated tools, because data analysis and coding
+assistants are becoming standard across industries. For example, recent research shows that
+students who understand both model limitations and prompt design produce more reliable outputs.
+However, learners must also study security and privacy so sensitive records are never exposed.
+In conclusion, teaching practical AI literacy prepares graduates to work responsibly.

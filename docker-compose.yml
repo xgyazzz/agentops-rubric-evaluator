@@ -1,0 +1,18 @@
+services:
+  evaluator:
+    build: .
+    environment:
+      - AGENTOPS_API_KEY=${AGENTOPS_API_KEY:-}
+      - AGENTOPS_BASE_URL=${AGENTOPS_BASE_URL:-}
+      - AGENTOPS_MODEL=${AGENTOPS_MODEL:-gpt-4o-mini}
+    volumes:
+      - ./examples:/app/examples:ro
+    command:
+      - "--rubric"
+      - "examples/rubric_essay.json"
+      - "--submission"
+      - "examples/sample_submission.txt"
+      - "--provider"
+      - "mock"
+      - "--format"
+      - "markdown"

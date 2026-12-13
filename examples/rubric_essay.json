@@ -1,0 +1,27 @@
+{
+  "rubric_id": "essay-v1",
+  "title": "Opinion Essay Evaluation Rubric",
+  "criteria": [
+    {
+      "id": "thesis",
+      "name": "Clear Thesis Statement",
+      "description": "States a clear position early in the essay.",
+      "max_score": 4,
+      "keywords": ["believe", "position", "argue", "should"]
+    },
+    {
+      "id": "evidence",
+      "name": "Supporting Evidence & Examples",
+      "description": "Provides concrete reasons or examples to support the claim.",
+      "max_score": 4,
+      "keywords": ["for example", "research", "evidence", "because"]
+    },
+    {
+      "id": "structure",
+      "name": "Logical Structure & Conclusion",
+      "description": "Uses clear transitions and summarizes the argument.",
+      "max_score": 2,
+      "keywords": ["first", "however", "in conclusion", "therefore"]
+    }
+  ]
+}

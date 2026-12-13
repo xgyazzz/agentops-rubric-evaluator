@@ -1,0 +1,68 @@
+"""Unit tests for PII redaction, pipeline execution, and CLI rendering."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from agentops_evaluator.cli import main
+from agentops_evaluator.domain import Rubric
+from agentops_evaluator.pii import redact_pii
+from agentops_evaluator.pipeline import EvaluationPipeline, load_rubric
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_redact_pii_masks_email_phone_and_student_id() -> None:
+    raw = "StudentID: AB-9921, email: alice@example.com, tel: 090-1234-5678."
+    result = redact_pii(raw)
+
+    assert "alice@example.com" not in result.sanitized_text
+    assert "090-1234-5678" not in result.sanitized_text
+    assert "AB-9921" not in result.sanitized_text
+    assert result.redacted_count == 3
+
+
+def test_pipeline_evaluates_sample_submission_with_pii_redaction() -> None:
+    rubric = load_rubric(ROOT / "examples" / "rubric_essay.json")
+    submission = (ROOT / "examples" / "sample_submission.txt").read_text(encoding="utf-8")
+
+    report = EvaluationPipeline().run(submission, rubric)
+
+    assert report.rubric_id == "essay-v1"
+    assert report.max_total_score == 10
+    assert 0 < report.total_score <= report.max_total_score
+    assert report.redacted_pii_count == 3
+    assert report.latency_ms >= 0.0
+    assert len(report.results) == 3
+
+
+def test_cli_outputs_valid_json(tmp_path: Path) -> None:
+    out_file = tmp_path / "report.json"
+    exit_code = main(
+        [
+            "--rubric",
+            str(ROOT / "examples" / "rubric_essay.json"),
+            "--submission",
+            str(ROOT / "examples" / "sample_submission.txt"),
+            "--format",
+            "json",
+            "--output",
+            str(out_file),
+        ]
+    )
+
+    assert exit_code == 0
+    payload = json.loads(out_file.read_text(encoding="utf-8"))
+    assert payload["rubric_id"] == "essay-v1"
+    assert payload["redacted_pii_count"] == 3
+    assert 0.0 <= payload["score_ratio"] <= 1.0
+
+
+def test_rubric_requires_criteria() -> None:
+    try:
+        Rubric.from_dict({"rubric_id": "empty", "title": "Empty", "criteria": []})
+    except ValueError as exc:
+        assert "at least one criterion" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError for empty criteria.")

@@ -1,5 +1,7 @@
 # agentops-rubric-evaluator
 
+[![CI](https://github.com/xgyazzz/agentops-rubric-evaluator/actions/workflows/ci.yml/badge.svg)](https://github.com/xgyazzz/agentops-rubric-evaluator/actions/workflows/ci.yml)
+
 A lightweight, modular **AgentOps** pipeline for rubric-based document evaluation with pre-inference **PII redaction**, pluggable LLM providers, **Docker** containerization, and **GitHub Actions CI**.
 
 ## Why This Project Exists

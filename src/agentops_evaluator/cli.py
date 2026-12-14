@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from agentops_evaluator.domain import EvaluationReport
 from agentops_evaluator.pipeline import EvaluationPipeline, load_rubric
 from agentops_evaluator.providers import (
     EvaluationProvider,
@@ -32,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--format",
-        choices=["markdown", "json"],
+        choices=["markdown", "json", "csv"],
         default="markdown",
         help="Output format (default: markdown).",
     )
@@ -48,6 +49,16 @@ def _resolve_provider(name: str) -> EvaluationProvider:
     raise ValueError(f"Unsupported provider: {name}")
 
 
+def _render_report(report: EvaluationReport, fmt: str) -> str:
+    if fmt == "json":
+        return json.dumps(report.to_dict(), ensure_ascii=False, indent=2) + "\n"
+    if fmt == "csv":
+        return report.to_csv()
+    if fmt == "markdown":
+        return report.to_markdown()
+    raise ValueError(f"Unsupported output format: {fmt}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -57,15 +68,11 @@ def main(argv: list[str] | None = None) -> int:
     pipeline = EvaluationPipeline(provider=_resolve_provider(args.provider))
     report = pipeline.run(submission_text, rubric)
 
-    rendered = (
-        json.dumps(report.to_dict(), ensure_ascii=False, indent=2) + "\n"
-        if args.format == "json"
-        else report.to_markdown()
-    )
+    rendered = _render_report(report, args.format)
 
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(rendered, encoding="utf-8")
+        args.output.write_text(rendered, encoding="utf-8", newline="")
     else:
         sys.stdout.write(rendered)
     return 0

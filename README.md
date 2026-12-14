@@ -19,7 +19,7 @@ flowchart LR
     B --> C{"EvaluationProvider Interface"}
     C --> D["RuleBasedMockProvider (Offline / CI)"]
     C --> E["OpenAICompatibleProvider (Env API Key)"]
-    D --> F["EvaluationReport (Markdown / JSON + Latency & Redaction Metrics)"]
+    D --> F["EvaluationReport (Markdown / JSON / CSV + Latency & Redaction Metrics)"]
     E --> F
 ```
 
@@ -37,7 +37,7 @@ pip install -e ".[dev]"
 pytest -v
 ```
 
-Run the CLI against the included sample files:
+Run the CLI against the included sample files (`--format` supports `markdown`, `json`, or `csv`):
 ```bash
 agentops-eval \
   --rubric examples/rubric_essay.json \

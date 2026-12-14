@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 from pathlib import Path
 
 from agentops_evaluator.cli import main
-from agentops_evaluator.domain import Rubric
+from agentops_evaluator.domain import CriterionResult, EvaluationReport, Rubric
 from agentops_evaluator.pii import redact_pii
 from agentops_evaluator.pipeline import EvaluationPipeline, load_rubric
 
@@ -83,3 +85,56 @@ def test_pipeline_batch_evaluation_aggregates_scores_and_pii() -> None:
     assert summary.total_redacted_pii == 3
     assert summary.average_score > 0
     assert set(summary.reports.keys()) == {"sub_a", "sub_b"}
+
+
+def test_report_to_csv_escapes_special_characters() -> None:
+    report = EvaluationReport(
+        rubric_id="essay-v1",
+        rubric_title="Argumentative Essay",
+        provider="rule-based-mock",
+        total_score=4,
+        max_total_score=5,
+        redacted_pii_count=1,
+        latency_ms=1.25,
+        results=[
+            CriterionResult(
+                criterion_id="c1",
+                criterion_name="Evidence",
+                score=4,
+                max_score=5,
+                feedback='Strong claim, clear "evidence" cited.',
+            )
+        ],
+    )
+
+    rows = list(csv.DictReader(io.StringIO(report.to_csv())))
+    assert len(rows) == 1
+    assert rows[0]["rubric_id"] == "essay-v1"
+    assert rows[0]["criterion_id"] == "c1"
+    assert rows[0]["score"] == "4"
+    assert rows[0]["max_score"] == "5"
+    assert rows[0]["feedback"] == 'Strong claim, clear "evidence" cited.'
+    assert rows[0]["redacted_pii_count"] == "1"
+    assert rows[0]["latency_ms"] == "1.25"
+
+
+def test_cli_outputs_valid_csv(tmp_path: Path) -> None:
+    out_file = tmp_path / "report.csv"
+    exit_code = main(
+        [
+            "--rubric",
+            str(ROOT / "examples" / "rubric_essay.json"),
+            "--submission",
+            str(ROOT / "examples" / "sample_submission.txt"),
+            "--format",
+            "csv",
+            "--output",
+            str(out_file),
+        ]
+    )
+
+    assert exit_code == 0
+    rows = list(csv.DictReader(io.StringIO(out_file.read_text(encoding="utf-8"))))
+    assert len(rows) == 3
+    assert all(row["rubric_id"] == "essay-v1" for row in rows)
+    assert all(row["redacted_pii_count"] == "3" for row in rows)

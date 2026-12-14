@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -108,3 +110,42 @@ class EvaluationReport:
                 f"{item.score} / {item.max_score} | {item.feedback} |"
             )
         return "\n".join(lines) + "\n"
+
+    def to_csv(self) -> str:
+        """Render the evaluation report as RFC 4180 CSV with one row per criterion."""
+        buffer = io.StringIO()
+        writer = csv.writer(buffer, lineterminator="\n")
+        writer.writerow(
+            [
+                "rubric_id",
+                "provider",
+                "criterion_id",
+                "criterion_name",
+                "score",
+                "max_score",
+                "feedback",
+                "total_score",
+                "max_total_score",
+                "score_ratio",
+                "redacted_pii_count",
+                "latency_ms",
+            ]
+        )
+        for item in self.results:
+            writer.writerow(
+                [
+                    self.rubric_id,
+                    self.provider,
+                    item.criterion_id,
+                    item.criterion_name,
+                    item.score,
+                    item.max_score,
+                    item.feedback,
+                    self.total_score,
+                    self.max_total_score,
+                    self.score_ratio,
+                    self.redacted_pii_count,
+                    f"{self.latency_ms:.2f}",
+                ]
+            )
+        return buffer.getvalue()

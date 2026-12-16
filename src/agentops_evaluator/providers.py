@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
 from typing import Any
@@ -125,6 +126,11 @@ class OpenAICompatibleProvider(EvaluationProvider):
             }
         ).encode("utf-8")
 
+        raw = self._post_chat_completion(body)
+        return self._parse_response(raw, rubric)
+
+    def _post_chat_completion(self, body: bytes) -> dict[str, Any]:
+        """Send a chat completion request and decode the JSON response."""
         req = urllib.request.Request(
             self.base_url,
             data=body,
@@ -134,20 +140,68 @@ class OpenAICompatibleProvider(EvaluationProvider):
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
-            raw: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
+                payload = resp.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"LLM API request failed with HTTP {exc.code}.") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"LLM API request failed: {exc.reason}") from exc
+        except UnicodeDecodeError as exc:
+            raise RuntimeError("LLM API returned undecodable response bytes.") from exc
 
-        content = raw["choices"][0]["message"]["content"]
-        parsed = json.loads(content)
+        try:
+            decoded = json.loads(payload)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("LLM API returned invalid JSON response.") from exc
+
+        if not isinstance(decoded, dict):
+            raise RuntimeError("LLM API response must be a JSON object.")
+        return decoded
+
+    @staticmethod
+    def _parse_response(raw: dict[str, Any], rubric: Rubric) -> list[CriterionResult]:
+        """Parse and clamp criterion scores from a chat completion response."""
+        try:
+            content = raw["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError("LLM API response is missing completion content.") from exc
+
+        if not isinstance(content, str):
+            raise RuntimeError("LLM API completion content must be a JSON string.")
+
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("LLM API completion content is not valid JSON.") from exc
+
+        if not isinstance(parsed, dict):
+            raise RuntimeError("LLM API completion payload must be a JSON object.")
+
+        entries = parsed.get("results", [])
+        if not isinstance(entries, list):
+            raise RuntimeError("LLM API 'results' field must be a list.")
+
         by_id = {c.id: c for c in rubric.criteria}
-
         results: list[CriterionResult] = []
-        for entry in parsed.get("results", []):
+        for entry in entries:
+            if not isinstance(entry, dict) or "criterion_id" not in entry or "score" not in entry:
+                raise RuntimeError("Malformed criterion entry in LLM API response.")
+
             cid = str(entry["criterion_id"])
             if cid not in by_id:
                 continue
+
+            raw_score = entry["score"]
+            if isinstance(raw_score, bool):
+                raise RuntimeError("Invalid criterion score in LLM API response.")
+            try:
+                parsed_score = int(raw_score)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError("Invalid criterion score in LLM API response.") from exc
+
             criterion = by_id[cid]
-            clamped = max(0, min(criterion.max_score, int(entry["score"])))
+            clamped = max(0, min(criterion.max_score, parsed_score))
             results.append(
                 CriterionResult(
                     criterion_id=criterion.id,

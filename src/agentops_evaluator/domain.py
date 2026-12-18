@@ -8,6 +8,24 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 
+def _require_non_empty_str(data: dict[str, Any], key: str, context: str) -> str:
+    """Extract a required non-empty scalar string field from a mapping."""
+    if key not in data:
+        raise ValueError(f"{context} is missing required field '{key}'.")
+    raw = data[key]
+    if raw is None or isinstance(raw, (bool, dict, list)):
+        raise ValueError(f"{context} field '{key}' must be a non-empty string.")
+    value = str(raw).strip()
+    if not value:
+        raise ValueError(f"{context} field '{key}' must be a non-empty string.")
+    return value
+
+
+def _escape_markdown_cell(value: str) -> str:
+    """Escape pipe characters and line breaks inside Markdown table cells."""
+    return value.replace("|", "\\|").replace("\r\n", " ").replace("\n", " ")
+
+
 @dataclass(frozen=True)
 class Criterion:
     """Single evaluation criterion inside a rubric."""
@@ -20,12 +38,35 @@ class Criterion:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Criterion:
+        if not isinstance(data, dict):
+            raise ValueError("Criterion entry must be a JSON object.")
+
+        criterion_id = _require_non_empty_str(data, "id", "Criterion")
+        name = _require_non_empty_str(data, "name", "Criterion")
+        description = _require_non_empty_str(data, "description", "Criterion")
+
+        if "max_score" not in data:
+            raise ValueError("Criterion is missing required field 'max_score'.")
+        raw_max = data["max_score"]
+        if isinstance(raw_max, bool):
+            raise ValueError("Criterion max_score must be a positive integer.")
+        try:
+            max_score = int(raw_max)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Criterion max_score must be a positive integer.") from exc
+        if max_score <= 0:
+            raise ValueError("Criterion max_score must be a positive integer.")
+
+        raw_keywords = data.get("keywords", [])
+        if isinstance(raw_keywords, str) or not isinstance(raw_keywords, (list, tuple)):
+            raise ValueError("Criterion keywords must be a list of strings.")
+
         return cls(
-            id=str(data["id"]),
-            name=str(data["name"]),
-            description=str(data["description"]),
-            max_score=int(data["max_score"]),
-            keywords=tuple(str(k) for k in data.get("keywords", [])),
+            id=criterion_id,
+            name=name,
+            description=description,
+            max_score=max_score,
+            keywords=tuple(str(k) for k in raw_keywords),
         )
 
 
@@ -43,12 +84,26 @@ class Rubric:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Rubric:
-        criteria = tuple(Criterion.from_dict(item) for item in data["criteria"])
-        if not criteria:
+        if not isinstance(data, dict):
+            raise ValueError("Rubric payload must be a JSON object.")
+
+        rubric_id = _require_non_empty_str(data, "rubric_id", "Rubric")
+        title = _require_non_empty_str(data, "title", "Rubric")
+
+        raw_criteria = data.get("criteria")
+        if not isinstance(raw_criteria, list) or not raw_criteria:
             raise ValueError("Rubric must contain at least one criterion.")
+
+        criteria = tuple(Criterion.from_dict(item) for item in raw_criteria)
+        seen_ids: set[str] = set()
+        for criterion in criteria:
+            if criterion.id in seen_ids:
+                raise ValueError(f"Duplicate criterion id in rubric: '{criterion.id}'.")
+            seen_ids.add(criterion.id)
+
         return cls(
-            rubric_id=str(data["rubric_id"]),
-            title=str(data["title"]),
+            rubric_id=rubric_id,
+            title=title,
             criteria=criteria,
         )
 
@@ -105,9 +160,11 @@ class EvaluationReport:
             "| :--- | :---: | :--- |",
         ]
         for item in self.results:
+            name = _escape_markdown_cell(item.criterion_name)
+            feedback = _escape_markdown_cell(item.feedback)
             lines.append(
-                f"| {item.criterion_name} (`{item.criterion_id}`) | "
-                f"{item.score} / {item.max_score} | {item.feedback} |"
+                f"| {name} (`{item.criterion_id}`) | "
+                f"{item.score} / {item.max_score} | {feedback} |"
             )
         return "\n".join(lines) + "\n"
 

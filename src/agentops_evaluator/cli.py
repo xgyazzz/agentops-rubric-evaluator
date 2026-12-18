@@ -63,18 +63,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    rubric = load_rubric(args.rubric)
-    submission_text = args.submission.read_text(encoding="utf-8")
-    pipeline = EvaluationPipeline(provider=_resolve_provider(args.provider))
-    report = pipeline.run(submission_text, rubric)
+    try:
+        rubric = load_rubric(args.rubric)
+        submission_text = args.submission.read_text(encoding="utf-8")
+        pipeline = EvaluationPipeline(provider=_resolve_provider(args.provider))
+        report = pipeline.run(submission_text, rubric)
+        rendered = _render_report(report, args.format)
 
-    rendered = _render_report(report, args.format)
-
-    if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(rendered, encoding="utf-8", newline="")
-    else:
-        sys.stdout.write(rendered)
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(rendered, encoding="utf-8", newline="")
+        else:
+            sys.stdout.write(rendered)
+    except (OSError, ValueError, RuntimeError) as exc:
+        sys.stderr.write(f"Error: {exc}\n")
+        return 1
     return 0
 
 

@@ -6,6 +6,9 @@ import csv
 import io
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from agentops_evaluator.cli import main
 from agentops_evaluator.domain import CriterionResult, EvaluationReport, Rubric
@@ -138,3 +141,127 @@ def test_cli_outputs_valid_csv(tmp_path: Path) -> None:
     assert len(rows) == 3
     assert all(row["rubric_id"] == "essay-v1" for row in rows)
     assert all(row["redacted_pii_count"] == "3" for row in rows)
+
+
+def test_rubric_rejects_duplicate_criterion_ids() -> None:
+    payload = {
+        "rubric_id": "dup-v1",
+        "title": "Duplicate Test",
+        "criteria": [
+            {"id": "c1", "name": "First", "description": "Desc 1", "max_score": 3},
+            {"id": "c1", "name": "Second", "description": "Desc 2", "max_score": 2},
+        ],
+    }
+
+    with pytest.raises(ValueError, match="Duplicate criterion id"):
+        Rubric.from_dict(payload)
+
+
+@pytest.mark.parametrize(
+    ("criterion_patch", "expected_message"),
+    [
+        ({"max_score": 0}, "positive integer"),
+        ({"max_score": -3}, "positive integer"),
+        ({"max_score": True}, "positive integer"),
+        ({"keywords": "believe"}, "list of strings"),
+        ({"id": "   "}, "non-empty string"),
+    ],
+)
+def test_rubric_validates_criterion_fields(
+    criterion_patch: dict[str, Any], expected_message: str
+) -> None:
+    criterion: dict[str, Any] = {
+        "id": "c1",
+        "name": "Clarity",
+        "description": "Clear writing.",
+        "max_score": 4,
+    }
+    criterion.update(criterion_patch)
+    payload = {"rubric_id": "val-v1", "title": "Validation", "criteria": [criterion]}
+
+    with pytest.raises(ValueError, match=expected_message):
+        Rubric.from_dict(payload)
+
+
+def test_report_to_markdown_escapes_pipes_and_newlines() -> None:
+    report = EvaluationReport(
+        rubric_id="md-v1",
+        rubric_title="Markdown Escaping",
+        provider="rule-based-mock",
+        total_score=3,
+        max_total_score=5,
+        redacted_pii_count=0,
+        latency_ms=0.5,
+        results=[
+            CriterionResult(
+                criterion_id="c1",
+                criterion_name="Logic | Flow",
+                score=3,
+                max_score=5,
+                feedback="Good claim.\nAdd A | B comparison.",
+            )
+        ],
+    )
+
+    markdown = report.to_markdown()
+    assert r"Logic \| Flow (`c1`)" in markdown
+    assert r"Good claim. Add A \| B comparison." in markdown
+
+
+def test_cli_returns_error_exit_code_for_missing_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(
+        [
+            "--rubric",
+            str(tmp_path / "missing_rubric.json"),
+            "--submission",
+            str(ROOT / "examples" / "sample_submission.txt"),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Error:" in captured.err
+
+
+def test_cli_returns_error_exit_code_for_invalid_rubric_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad_rubric = tmp_path / "bad_rubric.json"
+    bad_rubric.write_text("{invalid json", encoding="utf-8")
+
+    exit_code = main(
+        [
+            "--rubric",
+            str(bad_rubric),
+            "--submission",
+            str(ROOT / "examples" / "sample_submission.txt"),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Error:" in captured.err
+
+
+def test_cli_returns_error_exit_code_for_provider_runtime_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("AGENTOPS_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    exit_code = main(
+        [
+            "--rubric",
+            str(ROOT / "examples" / "rubric_essay.json"),
+            "--submission",
+            str(ROOT / "examples" / "sample_submission.txt"),
+            "--provider",
+            "openai",
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Error: Missing API key." in captured.err

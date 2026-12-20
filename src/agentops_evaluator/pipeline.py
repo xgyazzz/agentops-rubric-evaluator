@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from agentops_evaluator.domain import EvaluationReport, Rubric
+from agentops_evaluator.domain import EvaluationReport, Rubric, _escape_markdown_cell
 from agentops_evaluator.pii import redact_pii
 from agentops_evaluator.providers import EvaluationProvider, RuleBasedMockProvider
+
+_BATCH_SUBMISSION_EXTENSIONS = {".txt", ".md"}
 
 
 @dataclass(frozen=True)
@@ -21,6 +26,71 @@ class BatchSummary:
     average_score: float
     total_redacted_pii: int
     reports: dict[str, EvaluationReport]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize batch summary and per-submission reports to a JSON-ready dict."""
+        return {
+            "rubric_id": self.rubric_id,
+            "submission_count": self.submission_count,
+            "average_score": self.average_score,
+            "total_redacted_pii": self.total_redacted_pii,
+            "reports": {name: report.to_dict() for name, report in self.reports.items()},
+        }
+
+    def to_markdown(self) -> str:
+        """Render the batch summary and per-submission breakdown as Markdown."""
+        lines = [
+            "# Batch Evaluation Summary",
+            "",
+            f"- **Rubric ID**: `{self.rubric_id}`",
+            f"- **Submissions**: {self.submission_count}",
+            f"- **Average Score**: {self.average_score:.2f}",
+            f"- **Total Redacted PII Entities**: {self.total_redacted_pii}",
+            "",
+            "## Submission Breakdown",
+            "",
+            "| Submission | Score | Ratio | Redacted PII | Latency (ms) |",
+            "| :--- | :---: | :---: | :---: | :---: |",
+        ]
+        for name, report in self.reports.items():
+            escaped_name = _escape_markdown_cell(name)
+            lines.append(
+                f"| {escaped_name} | {report.total_score} / {report.max_total_score} | "
+                f"{report.score_ratio * 100:.1f}% | {report.redacted_pii_count} | "
+                f"{report.latency_ms:.2f} |"
+            )
+        return "\n".join(lines) + "\n"
+
+    def to_csv(self) -> str:
+        """Render the batch summary as RFC 4180 CSV with one row per submission."""
+        buffer = io.StringIO()
+        writer = csv.writer(buffer, lineterminator="\n")
+        writer.writerow(
+            [
+                "rubric_id",
+                "submission_id",
+                "provider",
+                "total_score",
+                "max_total_score",
+                "score_ratio",
+                "redacted_pii_count",
+                "latency_ms",
+            ]
+        )
+        for name, report in self.reports.items():
+            writer.writerow(
+                [
+                    self.rubric_id,
+                    name,
+                    report.provider,
+                    report.total_score,
+                    report.max_total_score,
+                    report.score_ratio,
+                    report.redacted_pii_count,
+                    f"{report.latency_ms:.2f}",
+                ]
+            )
+        return buffer.getvalue()
 
 
 class EvaluationPipeline:
@@ -67,3 +137,23 @@ def load_rubric(path: Path) -> Rubric:
     """Load a rubric JSON file from disk."""
     data = json.loads(path.read_text(encoding="utf-8"))
     return Rubric.from_dict(data)
+
+
+def load_submissions_dir(directory: Path) -> dict[str, str]:
+    """Load sorted .txt and .md submission files from a directory."""
+    if not directory.exists():
+        raise FileNotFoundError(f"Submissions directory does not exist: {directory}")
+    if not directory.is_dir():
+        raise ValueError(f"Submissions path is not a directory: {directory}")
+
+    files = sorted(
+        (
+            entry
+            for entry in directory.iterdir()
+            if entry.is_file() and entry.suffix.lower() in _BATCH_SUBMISSION_EXTENSIONS
+        ),
+        key=lambda entry: entry.name,
+    )
+    if not files:
+        raise ValueError(f"No .txt or .md submission files found in: {directory}")
+    return {entry.name: entry.read_text(encoding="utf-8") for entry in files}

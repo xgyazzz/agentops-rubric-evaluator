@@ -13,7 +13,12 @@ import pytest
 from agentops_evaluator.cli import main
 from agentops_evaluator.domain import CriterionResult, EvaluationReport, Rubric
 from agentops_evaluator.pii import redact_pii
-from agentops_evaluator.pipeline import EvaluationPipeline, load_rubric
+from agentops_evaluator.pipeline import (
+    BatchSummary,
+    EvaluationPipeline,
+    load_rubric,
+    load_submissions_dir,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -265,3 +270,131 @@ def test_cli_returns_error_exit_code_for_provider_runtime_error(
     captured = capsys.readouterr()
     assert exit_code == 1
     assert "Error: Missing API key." in captured.err
+
+
+def test_batch_summary_exports_dict_markdown_and_csv() -> None:
+    report = EvaluationReport(
+        rubric_id="essay-v1",
+        rubric_title="Essay",
+        provider="rule-based-mock",
+        total_score=8,
+        max_total_score=10,
+        redacted_pii_count=2,
+        latency_ms=1.5,
+    )
+    summary = BatchSummary(
+        rubric_id="essay-v1",
+        submission_count=1,
+        average_score=8.0,
+        total_redacted_pii=2,
+        reports={"sub | 1\n.txt": report},
+    )
+
+    payload = summary.to_dict()
+    assert payload["rubric_id"] == "essay-v1"
+    assert payload["submission_count"] == 1
+    assert payload["reports"]["sub | 1\n.txt"]["score_ratio"] == 0.8
+
+    markdown = summary.to_markdown()
+    assert "# Batch Evaluation Summary" in markdown
+    assert r"sub \| 1 .txt" in markdown
+
+    rows = list(csv.DictReader(io.StringIO(summary.to_csv())))
+    assert len(rows) == 1
+    assert rows[0]["submission_id"] == "sub | 1\n.txt"
+    assert rows[0]["total_score"] == "8"
+    assert rows[0]["redacted_pii_count"] == "2"
+
+
+def test_load_submissions_dir_loads_sorted_text_and_markdown_files(tmp_path: Path) -> None:
+    (tmp_path / "b.md").write_text("Second submission", encoding="utf-8")
+    (tmp_path / "a.txt").write_text("First submission", encoding="utf-8")
+    (tmp_path / "notes.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "nested").mkdir()
+
+    loaded = load_submissions_dir(tmp_path)
+    assert list(loaded.keys()) == ["a.txt", "b.md"]
+    assert loaded["a.txt"] == "First submission"
+    assert loaded["b.md"] == "Second submission"
+
+
+def test_load_submissions_dir_rejects_missing_non_dir_or_empty(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="does not exist"):
+        load_submissions_dir(tmp_path / "missing")
+
+    single_file = tmp_path / "file.txt"
+    single_file.write_text("text", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a directory"):
+        load_submissions_dir(single_file)
+
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    with pytest.raises(ValueError, match="No .txt or .md"):
+        load_submissions_dir(empty_dir)
+
+
+def test_cli_batch_mode_outputs_json_and_csv(tmp_path: Path) -> None:
+    submissions_dir = tmp_path / "subs"
+    submissions_dir.mkdir()
+    sample = (ROOT / "examples" / "sample_submission.txt").read_text(encoding="utf-8")
+    (submissions_dir / "01_sample.txt").write_text(sample, encoding="utf-8")
+    (submissions_dir / "02_brief.md").write_text(
+        "I believe research shows evidence. Therefore, we should act.",
+        encoding="utf-8",
+    )
+
+    json_out = tmp_path / "batch.json"
+    exit_json = main(
+        [
+            "--rubric",
+            str(ROOT / "examples" / "rubric_essay.json"),
+            "--submissions-dir",
+            str(submissions_dir),
+            "--format",
+            "json",
+            "--output",
+            str(json_out),
+        ]
+    )
+    assert exit_json == 0
+    payload = json.loads(json_out.read_text(encoding="utf-8"))
+    assert payload["submission_count"] == 2
+    assert payload["total_redacted_pii"] == 3
+    assert set(payload["reports"].keys()) == {"01_sample.txt", "02_brief.md"}
+
+    csv_out = tmp_path / "batch.csv"
+    exit_csv = main(
+        [
+            "--rubric",
+            str(ROOT / "examples" / "rubric_essay.json"),
+            "--submissions-dir",
+            str(submissions_dir),
+            "--format",
+            "csv",
+            "--output",
+            str(csv_out),
+        ]
+    )
+    assert exit_csv == 0
+    rows = list(csv.DictReader(io.StringIO(csv_out.read_text(encoding="utf-8"))))
+    assert [row["submission_id"] for row in rows] == ["01_sample.txt", "02_brief.md"]
+
+
+def test_cli_batch_mode_returns_error_for_empty_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+
+    exit_code = main(
+        [
+            "--rubric",
+            str(ROOT / "examples" / "rubric_essay.json"),
+            "--submissions-dir",
+            str(empty_dir),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Error: No .txt or .md" in captured.err

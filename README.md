@@ -43,7 +43,7 @@ pip install -e ".[dev]"
 pytest -v
 ```
 
-同梱のサンプルファイルに対してCLIを実行（`--format` は `markdown` / `json` / `csv` に対応）：
+同梱のサンプルファイルに対してCLIを実行（`--format` は `markdown` / `json` / `csv` に対応、`--submissions-dir` でフォルダ一括評価も可能）：
 ```bash
 agentops-eval \
   --rubric examples/rubric_essay.json \
@@ -116,7 +116,7 @@ pip install -e ".[dev]"
 pytest -v
 ```
 
-Run the CLI against the included sample files (`--format` supports `markdown`, `json`, or `csv`):
+Run the CLI against the included sample files (`--format` supports `markdown`, `json`, or `csv`; use `--submissions-dir` for batch directory evaluation):
 ```bash
 agentops-eval \
   --rubric examples/rubric_essay.json \

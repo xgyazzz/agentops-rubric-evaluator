@@ -8,7 +8,12 @@ import sys
 from pathlib import Path
 
 from agentops_evaluator.domain import EvaluationReport
-from agentops_evaluator.pipeline import EvaluationPipeline, load_rubric
+from agentops_evaluator.pipeline import (
+    BatchSummary,
+    EvaluationPipeline,
+    load_rubric,
+    load_submissions_dir,
+)
 from agentops_evaluator.providers import (
     EvaluationProvider,
     OpenAICompatibleProvider,
@@ -19,11 +24,17 @@ from agentops_evaluator.providers import (
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agentops-eval",
-        description="Evaluate a text submission against a JSON rubric with PII redaction.",
+        description="Evaluate text submissions against a JSON rubric with PII redaction.",
     )
     parser.add_argument("--rubric", type=Path, required=True, help="Path to rubric JSON file.")
-    parser.add_argument(
-        "--submission", type=Path, required=True, help="Path to text submission file."
+    input_group = parser.add_mutually_exclusive_group(required=True)
+    input_group.add_argument(
+        "--submission", type=Path, help="Path to a single text submission file."
+    )
+    input_group.add_argument(
+        "--submissions-dir",
+        type=Path,
+        help="Path to a directory of .txt/.md submissions for batch evaluation.",
     )
     parser.add_argument(
         "--provider",
@@ -49,13 +60,13 @@ def _resolve_provider(name: str) -> EvaluationProvider:
     raise ValueError(f"Unsupported provider: {name}")
 
 
-def _render_report(report: EvaluationReport, fmt: str) -> str:
+def _render_output(result: EvaluationReport | BatchSummary, fmt: str) -> str:
     if fmt == "json":
-        return json.dumps(report.to_dict(), ensure_ascii=False, indent=2) + "\n"
+        return json.dumps(result.to_dict(), ensure_ascii=False, indent=2) + "\n"
     if fmt == "csv":
-        return report.to_csv()
+        return result.to_csv()
     if fmt == "markdown":
-        return report.to_markdown()
+        return result.to_markdown()
     raise ValueError(f"Unsupported output format: {fmt}")
 
 
@@ -65,10 +76,14 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         rubric = load_rubric(args.rubric)
-        submission_text = args.submission.read_text(encoding="utf-8")
         pipeline = EvaluationPipeline(provider=_resolve_provider(args.provider))
-        report = pipeline.run(submission_text, rubric)
-        rendered = _render_report(report, args.format)
+        if args.submissions_dir is not None:
+            submissions = load_submissions_dir(args.submissions_dir)
+            result: EvaluationReport | BatchSummary = pipeline.run_batch(submissions, rubric)
+        else:
+            submission_text = args.submission.read_text(encoding="utf-8")
+            result = pipeline.run(submission_text, rubric)
+        rendered = _render_output(result, args.format)
 
         if args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)

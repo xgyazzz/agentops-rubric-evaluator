@@ -26,6 +26,12 @@ def _escape_markdown_cell(value: str) -> str:
     return value.replace("|", "\\|").replace("\r\n", " ").replace("\n", " ")
 
 
+def _format_pii_breakdown(counts: dict[str, int]) -> str:
+    """Format non-zero per-category PII counts for Markdown observability summaries."""
+    parts = [f"{category}: {count}" for category, count in counts.items() if count > 0]
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 @dataclass(frozen=True)
 class Criterion:
     """Single evaluation criterion inside a rubric."""
@@ -131,6 +137,7 @@ class EvaluationReport:
     redacted_pii_count: int
     latency_ms: float
     results: list[CriterionResult] = field(default_factory=list)
+    redacted_pii_by_type: dict[str, int] = field(default_factory=dict)
 
     @property
     def score_ratio(self) -> float:
@@ -144,6 +151,7 @@ class EvaluationReport:
         return payload
 
     def to_markdown(self) -> str:
+        pii_detail = _format_pii_breakdown(self.redacted_pii_by_type)
         lines = [
             f"# Evaluation Report: {self.rubric_title}",
             "",
@@ -151,7 +159,7 @@ class EvaluationReport:
             f"- **Provider**: `{self.provider}`",
             f"- **Total Score**: **{self.total_score} / {self.max_total_score}** "
             f"({self.score_ratio * 100:.1f}%)",
-            f"- **Redacted PII Entities**: {self.redacted_pii_count}",
+            f"- **Redacted PII Entities**: {self.redacted_pii_count}{pii_detail}",
             f"- **Latency**: {self.latency_ms:.2f} ms",
             "",
             "## Criterion Breakdown",

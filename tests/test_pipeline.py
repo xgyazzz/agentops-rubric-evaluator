@@ -398,3 +398,55 @@ def test_cli_batch_mode_returns_error_for_empty_directory(
     captured = capsys.readouterr()
     assert exit_code == 1
     assert "Error: No .txt or .md" in captured.err
+
+
+def test_pipeline_records_redacted_pii_by_type_in_report_and_markdown() -> None:
+    rubric = load_rubric(ROOT / "examples" / "rubric_essay.json")
+    sample = (ROOT / "examples" / "sample_submission.txt").read_text(encoding="utf-8")
+
+    report = EvaluationPipeline().run(sample, rubric)
+
+    assert report.redacted_pii_by_type == {"email": 1, "student_id": 1, "phone": 1}
+    assert report.to_dict()["redacted_pii_by_type"] == {"email": 1, "student_id": 1, "phone": 1}
+    assert (
+        "- **Redacted PII Entities**: 3 (email: 1, student_id: 1, phone: 1)"
+        in report.to_markdown()
+    )
+
+
+def test_pipeline_batch_aggregates_redacted_pii_by_type() -> None:
+    rubric = load_rubric(ROOT / "examples" / "rubric_essay.json")
+    sample = (ROOT / "examples" / "sample_submission.txt").read_text(encoding="utf-8")
+    extra = "Contact me at peer@example.org for more evidence."
+
+    summary = EvaluationPipeline().run_batch(
+        {"sub_a": sample, "sub_b": extra},
+        rubric,
+    )
+
+    assert summary.total_redacted_pii == 4
+    assert summary.total_redacted_pii_by_type == {"email": 2, "student_id": 1, "phone": 1}
+    assert summary.to_dict()["total_redacted_pii_by_type"] == {
+        "email": 2,
+        "student_id": 1,
+        "phone": 1,
+    }
+    assert (
+        "- **Total Redacted PII Entities**: 4 (email: 2, student_id: 1, phone: 1)"
+        in summary.to_markdown()
+    )
+
+
+def test_report_markdown_omits_pii_breakdown_when_zero_or_empty() -> None:
+    report = EvaluationReport(
+        rubric_id="zero-pii",
+        rubric_title="Zero PII",
+        provider="rule-based-mock",
+        total_score=5,
+        max_total_score=5,
+        redacted_pii_count=0,
+        latency_ms=0.2,
+        redacted_pii_by_type={"email": 0, "student_id": 0, "phone": 0},
+    )
+
+    assert "- **Redacted PII Entities**: 0\n" in report.to_markdown()

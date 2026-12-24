@@ -6,11 +6,16 @@ import csv
 import io
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agentops_evaluator.domain import EvaluationReport, Rubric, _escape_markdown_cell
+from agentops_evaluator.domain import (
+    EvaluationReport,
+    Rubric,
+    _escape_markdown_cell,
+    _format_pii_breakdown,
+)
 from agentops_evaluator.pii import redact_pii
 from agentops_evaluator.providers import EvaluationProvider, RuleBasedMockProvider
 
@@ -26,6 +31,7 @@ class BatchSummary:
     average_score: float
     total_redacted_pii: int
     reports: dict[str, EvaluationReport]
+    total_redacted_pii_by_type: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize batch summary and per-submission reports to a JSON-ready dict."""
@@ -34,18 +40,20 @@ class BatchSummary:
             "submission_count": self.submission_count,
             "average_score": self.average_score,
             "total_redacted_pii": self.total_redacted_pii,
+            "total_redacted_pii_by_type": dict(self.total_redacted_pii_by_type),
             "reports": {name: report.to_dict() for name, report in self.reports.items()},
         }
 
     def to_markdown(self) -> str:
         """Render the batch summary and per-submission breakdown as Markdown."""
+        pii_detail = _format_pii_breakdown(self.total_redacted_pii_by_type)
         lines = [
             "# Batch Evaluation Summary",
             "",
             f"- **Rubric ID**: `{self.rubric_id}`",
             f"- **Submissions**: {self.submission_count}",
             f"- **Average Score**: {self.average_score:.2f}",
-            f"- **Total Redacted PII Entities**: {self.total_redacted_pii}",
+            f"- **Total Redacted PII Entities**: {self.total_redacted_pii}{pii_detail}",
             "",
             "## Submission Breakdown",
             "",
@@ -115,6 +123,7 @@ class EvaluationPipeline:
             redacted_pii_count=redaction.redacted_count,
             latency_ms=elapsed_ms,
             results=criterion_results,
+            redacted_pii_by_type=dict(redaction.counts_by_type),
         )
 
     def run_batch(self, submissions: dict[str, str], rubric: Rubric) -> BatchSummary:
@@ -124,12 +133,17 @@ class EvaluationPipeline:
         reports = {name: self.run(text, rubric) for name, text in submissions.items()}
         avg = round(sum(r.total_score for r in reports.values()) / len(reports), 2)
         total_pii = sum(r.redacted_pii_count for r in reports.values())
+        total_pii_by_type: dict[str, int] = {}
+        for report in reports.values():
+            for category, count in report.redacted_pii_by_type.items():
+                total_pii_by_type[category] = total_pii_by_type.get(category, 0) + count
         return BatchSummary(
             rubric_id=rubric.rubric_id,
             submission_count=len(reports),
             average_score=avg,
             total_redacted_pii=total_pii,
             reports=reports,
+            total_redacted_pii_by_type=total_pii_by_type,
         )
 
 

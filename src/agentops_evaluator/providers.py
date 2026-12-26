@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from abc import ABC, abstractmethod
 from typing import Any
@@ -93,6 +94,15 @@ class OpenAICompatibleProvider(EvaluationProvider):
             raise RuntimeError(
                 "Missing API key. Set AGENTOPS_API_KEY or OPENAI_API_KEY in your environment."
             )
+        parsed_url = urllib.parse.urlparse(self.base_url)
+        if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+            raise ValueError("Invalid base_url: expected an http:// or https:// URL.")
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, int)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be a positive integer.")
 
     def evaluate(self, text: str, rubric: Rubric) -> list[CriterionResult]:
         rubric_spec = [
@@ -147,6 +157,10 @@ class OpenAICompatibleProvider(EvaluationProvider):
             raise RuntimeError(f"LLM API request failed with HTTP {exc.code}.") from exc
         except urllib.error.URLError as exc:
             raise RuntimeError(f"LLM API request failed: {exc.reason}") from exc
+        except TimeoutError as exc:
+            raise RuntimeError(
+                f"LLM API request timed out after {self.timeout_seconds}s."
+            ) from exc
         except UnicodeDecodeError as exc:
             raise RuntimeError("LLM API returned undecodable response bytes.") from exc
 
@@ -183,6 +197,7 @@ class OpenAICompatibleProvider(EvaluationProvider):
             raise RuntimeError("LLM API 'results' field must be a list.")
 
         by_id = {c.id: c for c in rubric.criteria}
+        seen_ids: set[str] = set()
         results: list[CriterionResult] = []
         for entry in entries:
             if not isinstance(entry, dict) or "criterion_id" not in entry or "score" not in entry:
@@ -191,6 +206,9 @@ class OpenAICompatibleProvider(EvaluationProvider):
             cid = str(entry["criterion_id"])
             if cid not in by_id:
                 continue
+            if cid in seen_ids:
+                raise RuntimeError(f"Duplicate criterion_id in LLM API response: '{cid}'.")
+            seen_ids.add(cid)
 
             raw_score = entry["score"]
             if isinstance(raw_score, bool):

@@ -164,3 +164,46 @@ def test_openai_provider_rejects_malformed_responses(
         pytest.raises(RuntimeError, match=expected_message),
     ):
         provider.evaluate("Sanitized text.", rubric)
+
+
+@pytest.mark.parametrize("bad_url", ["file:///etc/passwd", "not-a-url", "ftp://example.com/v1"])
+def test_openai_provider_rejects_invalid_base_url(bad_url: str) -> None:
+    with pytest.raises(ValueError, match="Invalid base_url"):
+        OpenAICompatibleProvider(api_key="test-secret-key", base_url=bad_url)
+
+
+@pytest.mark.parametrize("bad_timeout", [0, -5, True])
+def test_openai_provider_rejects_invalid_timeout(bad_timeout: Any) -> None:
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        OpenAICompatibleProvider(api_key="test-secret-key", timeout_seconds=bad_timeout)
+
+
+def test_openai_provider_handles_read_timeout_without_leaking_key() -> None:
+    rubric = load_rubric(ROOT / "examples" / "rubric_essay.json")
+    secret = "sk-do-not-leak-timeout-key"
+    provider = OpenAICompatibleProvider(api_key=secret, timeout_seconds=15)
+
+    with (
+        patch("urllib.request.urlopen", side_effect=TimeoutError("read timed out")),
+        pytest.raises(RuntimeError, match="timed out after 15s") as exc_info,
+    ):
+        provider.evaluate("Sanitized text.", rubric)
+
+    assert secret not in str(exc_info.value)
+
+
+def test_openai_provider_rejects_duplicate_criterion_ids() -> None:
+    rubric = load_rubric(ROOT / "examples" / "rubric_essay.json")
+    response_bytes = _chat_completion_bytes(
+        [
+            {"criterion_id": "thesis", "score": 3, "feedback": "First pass."},
+            {"criterion_id": "thesis", "score": 4, "feedback": "Duplicate entry."},
+        ]
+    )
+    provider = OpenAICompatibleProvider(api_key="test-secret-key")
+
+    with (
+        patch("urllib.request.urlopen", return_value=_FakeHTTPResponse(response_bytes)),
+        pytest.raises(RuntimeError, match="Duplicate criterion_id"),
+    ):
+        provider.evaluate("Sanitized text.", rubric)
